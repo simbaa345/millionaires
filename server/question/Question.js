@@ -1,74 +1,109 @@
-// Super class that lays groundwork for other questions.
-class Question {
-  constructor(questionJson) {
-    // Text of the question
-    this.text = questionJson.text;
+const expect = require('chai').expect;
 
-    // Ordered choices; meaning in order for questions looking for order, and first being correct
-    // for questions looking for one answer
-    this.orderedChoices = questionJson.orderedChoices;
+const Choices = require(process.cwd() + '/server/question/Choices.js');
+const Question = require(process.cwd() + '/server/question/Question.js');
 
-    // Choices shuffled
-    this.shuffledChoices = this._getShuffledChoices();
+describe('QuestionTest', () => {
+  it('constructorShouldGiveExpectedResult', () => {
+    var question = new Question({
+      text: 'question_text',
+      orderedChoices: ['a', 'b', 'c', 'd']
+    });
 
-    // Choices that all players can see as they get revealed
-    this.revealedChoices = [];
+    expect(question.text).to.equal('question_text');
+    expect(question.orderedChoices).to.deep.equal(['a', 'b', 'c', 'd']);
+    expect(question.shuffledChoices).to.have.lengthOf(4);
+    expect(question.revealedChoices).to.be.empty;
+  });
 
-    // Time that the question was opened for answering. Used in calculation of fastest finger winner
-    // and contestant winnings on hot seat questions.
-    this.startTime = undefined;
-  }
+  it('allChoicesRevealedShouldGiveExpectedResult', () => {
+    var question = new Question({
+      text: 'question_text',
+      orderedChoices: ['a', 'b', 'c', 'd']
+    });
 
+    var resultNotRevealed = question.allChoicesRevealed();
+    question.revealAllChoices();
+    var resultAllRevealed = question.allChoicesRevealed();
 
-  // PRIVATE METHODS
+    expect(resultNotRevealed).to.be.false;
+    expect(resultAllRevealed).to.be.true;
+  });
 
-  // Returns a shuffled copy of orderedChoices.
-  _getShuffledChoices() {
-    var shuffledChoices = this.orderedChoices.slice();
-    for (var i = shuffledChoices.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [shuffledChoices[i], shuffledChoices[j]] = [shuffledChoices[j], shuffledChoices[i]];
-    }
-    return shuffledChoices;
-  }
+  describe('markStartTime', function () {
+    it('shouldSetNewStartTimeWhenNotCalledBefore', function () {
+      var question = new Question({
+        text: 'question_text',
+        orderedChoices: ['a', 'b', 'c', 'd']
+      });
 
+      question.markStartTime();
 
-  // PUBLIC METHODS
+      expect(question.startTime).to.not.be.undefined;
+    });
 
-  // Returns whether all choices for this Question have been revealed.
-  allChoicesRevealed() {
-    return this.revealedChoices.length >= this.shuffledChoices.length;
-  }
+    it('shouldNotSetNewStartTimeWhenAlreadyCalled', function () {
+      var question = new Question({
+        text: 'question_text',
+        orderedChoices: ['a', 'b', 'c', 'd']
+      });
+      question.startTime = 1;
+      var originalStartTime = question.startTime;
 
-  // Sets the start time of this question to now.
-  //
-  // Can only set the time once. Any subsequent calls will not change the startTime.
-  markStartTime() {
-    if (this.startTime === undefined) {
-      this.startTime = Date.now();
-    }
-  }
+      question.markStartTime();
 
-  // Reveals all choices at once.
-  revealAllChoices() {
-    this.revealedChoices = this.shuffledChoices;
-  }
+      expect(question.startTime).to.equal(1);
+    });
+  });
 
-  // Reveals the next available choice if possible.
-  revealChoice() {
-    if (!this.allChoicesRevealed()) {
-      this.revealedChoices.push(this.shuffledChoices[this.revealedChoices.length]);
-    }
-  }
+  it('revealAllChoicesShouldGiveExpectedResult', () => {
+    var question = new Question({
+      text: 'question_text',
+      orderedChoices: ['a', 'b', 'c', 'd']
+    });
 
-  // Returns a compressed version of the question that can be passed through a socket.
-  toCompressed(madeChoices) {
-    return {
-      text: this.text,
-      revealedChoices: this.revealedChoices,
-      madeChoices: madeChoices
-    };
-  }
-}
+    question.revealAllChoices();
 
-module.exports = Question;
+    expect(question.revealedChoices).to.deep.equal(question.shuffledChoices);
+  });
+
+  it('revealChoiceShouldGiveExpectedResultForChoicesLeft', () => {
+    var question = new Question({
+      text: 'question_text',
+      orderedChoices: ['a', 'b', 'c', 'd']
+    });
+
+    question.revealChoice();
+
+    expect(question.revealedChoices).to.deep.equal([question.shuffledChoices[0]]);
+  });
+
+  it('revealChoiceShouldGiveExpectedResultForChoicesLeft', () => {
+    var question = new Question({
+      text: 'question_text',
+      orderedChoices: ['a', 'b', 'c', 'd']
+    });
+    question.revealAllChoices();
+
+    question.revealChoice();
+
+    expect(question.revealedChoices).to.deep.equal(question.shuffledChoices);
+  });
+
+  describe('toCompressed', function () {
+    it('shouldGiveExpectedResult', function () {
+      var question = new Question({
+        text: 'question_text',
+        orderedChoices: ['correct', 'incorrect_1', 'incorrect_2', 'incorrect_3']
+      });
+
+      var result = question.toCompressed(/*madeChoices=*/[Choices.A]);
+
+      expect(result).to.deep.equal({
+        text: question.text,
+        revealedChoices: question.revealedChoices,
+        madeChoices: [Choices.A]
+      });
+    });
+  });
+});

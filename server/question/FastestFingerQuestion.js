@@ -1,160 +1,283 @@
+const expect = require('chai').expect;
+const should = require('chai').should();
+
 const Choices = require(process.cwd() + '/server/question/Choices.js');
-const Logger = require(process.cwd() + '/server/logging/Logger.js');
+const FastestFingerQuestion = require(process.cwd() + '/server/question/FastestFingerQuestion.js');
+const MockSocket = require(process.cwd() + '/server/socket/MockSocket.js');
+const Player = require(process.cwd() + '/server/game/Player.js');
 const PlayerMap = require(process.cwd() + '/server/game/PlayerMap.js');
-const Question = require(process.cwd() + '/server/question/Question.js');
 
-// Stores and grades a fastest finger question.
-class FastestFingerQuestion extends Question {
-  constructor(ffqJson, playerMap = new PlayerMap()) {
-    super(ffqJson);
-    this.playerMap = playerMap;
+const DATE_NOW = Date.now();
 
-    // Answers revealed to contestants after the question is over.
-    //
-    // Expected answer format: {
-    //   string text,
-    //   Choice choice
-    // }
-    this.revealedAnswers = [];
-    // Best score in the current Fastest Finger round.
-    //
-    // This is an artifact of grading Fastest Finger on a one-time-only basis. Now because we follow
-    // the show, we redo Fastest Finger when no one gets it completely right, so best score should
-    // always be 4.
-    this.bestScore = Choices.MAX_CHOICES;
-  }
-
-  // PRIVATE METHODS
-
-  // Returns the shuffled choice index associated with the given ordered choice index.
-  _getShuffledChoiceIndex(orderedChoiceIndex) {
-    for (var i = 0; i < this.shuffledChoices.length; i++) {
-      if (this.orderedChoices[orderedChoiceIndex] === this.shuffledChoices[i]) {
-        return i;
-      }
-    }
-
-    return -1;
-  }
-
-
-  // PUBLIC METHODS
-
-  // Returns whether all possible players have completed their fastest finger answers.
-  allPlayersDone() {
-    var showHostOffset = 0;
-    var doneCount = 0;
-
-    this.playerMap.doAll((player) => {
-      if (player.isShowHost) {
-        showHostOffset++;
-      } else if (!player.hasFastestFingerChoicesLeft()) {
-        doneCount++;
-      }
-    });
-
-    return doneCount >= this.playerMap.getPlayerCount() - showHostOffset;
-  }
-
-  // Returns false if at least one player managed to get all choices in the correct order; true if
-  // otherwise.
-  allPlayersIncorrect() {
-    var allIncorrect = true;
-
-    this.playerMap.doAll((player) => {
-      if (!player.isShowHost
-            && this.getAnswerScore(player.fastestFingerChoices) >= this.bestScore) {
-        allIncorrect = false;
-      }
-    });
-
-    return allIncorrect;
-  }
-
-  // Grades the given score by returning how many answers matched the ordered choices of this
-  // question.
-  getAnswerScore(fastestFingerChoices) {
-    var score = 0;
-
-    for (let i = 0; i < fastestFingerChoices.length; i++) {
-      if (this.shuffledChoices[fastestFingerChoices[i]] == this.orderedChoices[i]) {
-        score++;
-      }
-    }
-
-    return score;
-  }
-
-  // Returns correctness of the given player's Fastest Finger choices in the form of a list of
-  // correctness values.
-  getClientCorrectness(socket) {
-    var player = this.playerMap.getPlayerBySocket(socket);
-    var correctness = [];
-
-    // Instantiate all correctness as DEFAULT first.
-    for (let i = 0; i < this.bestScore; i++) {
-      correctness.push(Choices.Correctness.DEFAULT);
-    }
-
-    // Set actual correctness.
-    for (let i = 0; player !== undefined && i < player.fastestFingerChoices.length; i++) {
-      if (this.shuffledChoices[player.fastestFingerChoices[i]] == this.orderedChoices[i]) {
-        correctness[i] = Choices.Correctness.CORRECT;
-      } else if (player.fastestFingerChoices !== undefined
-          && player.fastestFingerChoices.length > 0) {
-        correctness[i] = Choices.Correctness.INCORRECT;
-      }
-    }
-
-    return correctness;
-  }
-
-  // Returns a JSON object encapsulating the results of this fastest finger question.
-  //
-  // Expects all players to have an answer, which is enforced by the rules of GameServer.
-  getResults() {
-    var fastestFingerResults = {};
-    fastestFingerResults.playerResults = [];
-    var bestTime = Date.now();
-
-    this.playerMap.doAll((player) => {
-      if (!player.isShowHost) {
-        var elapsedTime = player.fastestFingerTime - this.startTime;
-        var playerScore = this.getAnswerScore(player.fastestFingerChoices);
-        player.fastestFingerScore = playerScore;
-
-        // Set hot seat player if answer is best.
-        if (playerScore >= this.bestScore && elapsedTime <= bestTime) {
-          bestTime = elapsedTime;
-          fastestFingerResults.hotSeatPlayer = player;
-        }
-
-        fastestFingerResults.playerResults.push({
-          username: player.username,
-          score: playerScore,
-          time: elapsedTime
-        });
-      }
-    });
-
-    return fastestFingerResults;
-  }
-
-  // Reveals a correct answer to be displayed back to contestants.
-  revealAnswer() {
-    if (!this.revealedAllAnswers()) {
-      var choice = this.revealedAnswers.length;
-      this.revealedAnswers.push({
-        text: this.orderedChoices[choice],
-        choice: this._getShuffledChoiceIndex(choice)
-      });
-    }
-  }
-
-  // Returns whether all answers have been revealed.
-  revealedAllAnswers() {
-    return this.revealedAnswers.length >= this.orderedChoices.length;
-  }
+function getPreppedQuestion() {
+  var playerMap = new PlayerMap();
+  var ffq = new FastestFingerQuestion({
+    text: 'question_text',
+    orderedChoices: ['choice_1', 'choice_2', 'choice_3', 'choice_4']
+  }, playerMap);
+  ffq.shuffledChoices = ['choice_2', 'choice_1', 'choice_4', 'choice_3'];
+  ffq.startTime = DATE_NOW - 10000;
+  return ffq;
 }
 
-module.exports = FastestFingerQuestion;
+describe('FastestFingerQuestionTest', () => {
+  describe('allPlayersDone', function () {
+    it('shouldReturnTrueWhenAllPlayersDoneWithNoShowHost', function () {
+      var ffq = getPreppedQuestion();
+      var player = new Player(new MockSocket('socket_id'), 'player');
+      ffq.playerMap.putPlayer(player);
+      player.fastestFingerChoices = [Choices.A, Choices.B, Choices.C, Choices.D];
+      player.fastestFingerTime = DATE_NOW;
+
+      ffq.allPlayersDone().should.be.true;
+    });
+
+    it('shouldReturnFalseWhenNotAllPlayersDoneWithNoShowHost', function () {
+      var ffq = getPreppedQuestion();
+      var player = new Player(new MockSocket('socket_id'), 'player');
+      ffq.playerMap.putPlayer(player);
+
+      ffq.allPlayersDone().should.be.false;
+    });
+
+    it('shouldReturnTrueWhenAllPlayersDoneWithShowHost', function () {
+      var ffq = getPreppedQuestion();
+      var player = new Player(new MockSocket('socket_id'), 'player');
+      ffq.playerMap.putPlayer(player);
+      player.fastestFingerChoices = [Choices.A, Choices.B, Choices.C, Choices.D];
+      player.fastestFingerTime = DATE_NOW;
+      var host = new Player(new MockSocket('host_id'), 'host');
+      host.isShowHost = true;
+      ffq.playerMap.putPlayer(host);
+
+      ffq.allPlayersDone().should.be.true;
+    });
+
+    it('shouldReturnFalseWhenNotAllPlayersDoneWithShowHost', function () {
+      var ffq = getPreppedQuestion();
+      var player = new Player(new MockSocket('socket_id'), 'player');
+      ffq.playerMap.putPlayer(player);
+      var host = new Player(new MockSocket('host_id'), 'host');
+      host.isShowHost = true;
+      ffq.playerMap.putPlayer(host);
+
+      ffq.allPlayersDone().should.be.false;
+    });
+  });
+
+  describe('allPlayersIncorrect', function () {
+    it('shouldReturnTrueWhenAllPlayersIncorrectWithShowHost', function  () {
+      var ffq = getPreppedQuestion();
+      var player = new Player(new MockSocket('socket_id'), 'player');
+      ffq.playerMap.putPlayer(player);
+      player.fastestFingerChoices = [Choices.A, Choices.B, Choices.C, Choices.D];
+      player.fastestFingerTime = DATE_NOW;
+      var host = new Player(new MockSocket('host_id'), 'host');
+      host.isShowHost = true;
+      ffq.playerMap.putPlayer(host);
+
+      ffq.allPlayersIncorrect().should.be.true;
+    });
+
+    it('shouldReturnFalseWhenNotAllPlayersIncorrectWithShowHost', function () {
+      var ffq = getPreppedQuestion();
+      var player = new Player(new MockSocket('socket_id'), 'player');
+      ffq.playerMap.putPlayer(player);
+      player.fastestFingerChoices = [Choices.B, Choices.A, Choices.D, Choices.C];
+      player.fastestFingerTime = DATE_NOW;
+      var host = new Player(new MockSocket('host_id'), 'host');
+      host.isShowHost = true;
+      ffq.playerMap.putPlayer(host);
+
+      ffq.allPlayersIncorrect().should.be.false;
+    });
+
+    it('shouldReturnTrueWhenAllPlayersIncorrectWithNoShowHost', function () {
+      var ffq = getPreppedQuestion();
+      var player = new Player(new MockSocket('socket_id'), 'player');
+      ffq.playerMap.putPlayer(player);
+      player.fastestFingerChoices = [Choices.A, Choices.B, Choices.C, Choices.D];
+      player.fastestFingerTime = DATE_NOW;
+
+      ffq.allPlayersIncorrect().should.be.true;
+    });
+
+    it('shouldReturnFalseWhenNotAllPlayersIncorrectWithNoShowHost', function () {
+      var ffq = getPreppedQuestion();
+      var player = new Player(new MockSocket('socket_id'), 'player');
+      ffq.playerMap.putPlayer(player);
+      player.fastestFingerChoices = [Choices.B, Choices.A, Choices.D, Choices.C];
+      player.fastestFingerTime = DATE_NOW;
+
+      ffq.allPlayersIncorrect().should.be.false;
+    });
+  });
+
+  describe('getAnswerScore', function () {
+    it('shouldGiveExpectedResult', () => {
+      var ffq = new FastestFingerQuestion({
+        text: 'question_text',
+        orderedChoices: ['choice_1', 'choice_2', 'choice_3', 'choice_4']
+      });
+      ffq.shuffledChoices = ['choice_2', 'choice_1', 'choice_4', 'choice_3'];
+
+      var correctResult = ffq.getAnswerScore([Choices.B, Choices.A, Choices.D, Choices.C]);
+      var incorrectResult = ffq.getAnswerScore([Choices.B, Choices.C, Choices.D, Choices.A]);
+
+      expect(correctResult).to.equal(4);
+      expect(incorrectResult).to.equal(2);
+    });
+  });
+
+  describe('getClientCorrectness', function () {
+    it('shouldGiveDefaultResultForUndefinedPlayer', function () {
+      var ffq = getPreppedQuestion();
+
+      var result = ffq.getClientCorrectness(new MockSocket('socket_id'));
+
+      result.should.deep.equal([
+        Choices.Correctness.DEFAULT,
+        Choices.Correctness.DEFAULT,
+        Choices.Correctness.DEFAULT,
+        Choices.Correctness.DEFAULT
+      ]);
+    });
+
+    it('shouldGiveExpectedResult', function () {
+      var ffq = getPreppedQuestion();
+      var socket = new MockSocket('socket_id');
+      var player = new Player(socket, 'player');
+      ffq.playerMap.putPlayer(player);
+      player.fastestFingerChoices = [Choices.B, Choices.A, Choices.C, Choices.D];
+      player.fastestFingerTime = DATE_NOW;
+
+      var result = ffq.getClientCorrectness(socket);
+
+      result.should.deep.equal([
+        Choices.Correctness.CORRECT,
+        Choices.Correctness.CORRECT,
+        Choices.Correctness.INCORRECT,
+        Choices.Correctness.INCORRECT
+      ]);
+    });
+  });
+
+  describe('getResults', function () {
+    it('shouldExcludeHost', function () {
+      var ffq = getPreppedQuestion();
+      var hostPlayer = new Player(new MockSocket('socket_id'), 'host');
+      ffq.playerMap.putPlayer(hostPlayer);
+      hostPlayer.isShowHost = true;
+      hostPlayer.fastestFingerChoices = [Choices.B, Choices.A, Choices.D, Choices.C];
+      hostPlayer.fastestFingerTime = Date.now();
+
+      var result = ffq.getResults();
+
+      result.playerResults.should.be.empty;
+      expect(result.hotSeatPlayer).to.be.undefined;
+    });
+
+    it('shouldIncludeNonShowHostPlayers', function () {
+      var ffq = getPreppedQuestion();
+      var player = new Player(new MockSocket('socket_id'), 'player');
+      ffq.playerMap.putPlayer(player);
+      player.fastestFingerChoices = [Choices.B, Choices.A, Choices.D, Choices.C];
+      player.fastestFingerTime = DATE_NOW;
+
+      var result = ffq.getResults();
+
+      result.should.deep.equal({
+        playerResults: [{
+          username: player.username,
+          score: 4,
+          time: 10000
+        }],
+        hotSeatPlayer: player
+      });
+    });
+
+    it('shouldGiveExpectedResultForMultiplePlayers', function () {
+      var ffq = getPreppedQuestion();
+      var player1 = new Player(new MockSocket('socket_id_1'), 'player1');
+      ffq.playerMap.putPlayer(player1);
+      player1.fastestFingerChoices = [Choices.B, Choices.A, Choices.C, Choices.D];
+      player1.fastestFingerTime = DATE_NOW;
+      var player2 = new Player(new MockSocket('socket_id_2'), 'player2');
+      ffq.playerMap.putPlayer(player2);
+      player2.fastestFingerChoices = [Choices.B, Choices.A, Choices.D, Choices.C];
+      player2.fastestFingerTime = DATE_NOW  + 2000;
+
+      var result = ffq.getResults();
+
+      result.should.deep.equal({
+        playerResults: [{
+          username: player1.username,
+          score: 2,
+          time: 10000
+        }, {
+          username: player2.username,
+          score: 4,
+          time: 12000
+        }],
+        hotSeatPlayer: player2
+      });
+    });
+  });
+
+  describe('revealAnswer', function () {
+    it('shouldRevealAnswerWhenAnswersLeft', () => {
+      var ffq = new FastestFingerQuestion({
+        text: 'question_text',
+        orderedChoices: ['choice_1', 'choice_2', 'choice_3', 'choice_4']
+      });
+      ffq.shuffledChoices = ['choice_2', 'choice_1', 'choice_4', 'choice_3'];
+
+      ffq.revealAnswer();
+
+      expect(ffq.revealedAnswers).to.deep.equal([{
+        text: 'choice_1',
+        choice: Choices.B
+      }]);
+    });
+
+    it('shouldNotRevealAnswerWhenNoAnswersLeft', () => {
+      var ffq = new FastestFingerQuestion({
+        text: 'question_text',
+        orderedChoices: ['choice_1', 'choice_2', 'choice_3', 'choice_4']
+      });
+      ffq.shuffledChoices = ['choice_2', 'choice_1', 'choice_4', 'choice_3'];
+
+      for (var i = 0; i < ffq.shuffledChoices.length + 1; i++) {
+        ffq.revealAnswer();
+      }
+
+      expect(ffq.revealedAnswers).to.have.lengthOf(4);
+    });
+  });
+
+  describe('revealedAllAnswers', function () {
+    it('shouldReturnTrueWhenNoAnswersLeft', () => {
+      var ffq = new FastestFingerQuestion({
+        text: 'question_text',
+        orderedChoices: ['choice_1', 'choice_2', 'choice_3', 'choice_4']
+      });
+      ffq.shuffledChoices = ['choice_2', 'choice_1', 'choice_4', 'choice_3'];
+      for (var i = 0; i < ffq.shuffledChoices.length; i++) {
+        ffq.revealAnswer();
+      }
+
+      expect(ffq.revealedAllAnswers()).to.be.true;
+    });
+
+    it('shouldReturnTrueWhenNoAnswersLeft', () => {
+      var ffq = new FastestFingerQuestion({
+        text: 'question_text',
+        orderedChoices: ['choice_1', 'choice_2', 'choice_3', 'choice_4']
+      });
+      ffq.shuffledChoices = ['choice_2', 'choice_1', 'choice_4', 'choice_3'];
+      ffq.revealAnswer();
+
+      expect(ffq.revealedAllAnswers()).to.be.false;
+    });
+  });
+});

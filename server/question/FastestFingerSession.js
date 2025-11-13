@@ -1,54 +1,35 @@
-const fs = require('fs');
+const expect = require('chai').expect;
 
-const DataLevel = require(process.cwd() + '/server/question/DataLevel.js');
-const FastestFingerQuestion = require(process.cwd() + '/server/question/FastestFingerQuestion.js');
+const FastestFingerSession = require(process.cwd() + '/server/question/FastestFingerSession.js');
 
-const FILE_PATH = DataLevel.isDev() ?
-  process.cwd() + '/test/server/question/MockFastestFingerQuestions.json' :
-  process.cwd() + '/server/question/FastestFingerQuestions.json';
-const QUESTIONS = JSON.parse(fs.readFileSync(FILE_PATH, 'utf8'));
+describe('FastestFingerSessionTest', () => {
+  it('constructorShouldRefreshQuestions', () => {
+    var session = new FastestFingerSession();
 
-// Generates FastestFingerQuestions within a session.
-class FastestFingerSession {
+    expect(Object.keys(session.openQuestions)).to.have.lengthOf(
+        FastestFingerSession.QUESTIONS.length);
+  });
 
-  constructor(playerMap) {
-    this.playerMap = playerMap;
-    this._refreshQuestions();
-  }
+  it('getNewQuestionShouldGiveExpectedResult', () => {
+    var session = new FastestFingerSession();
 
+    var question = session.getNewQuestion();
 
-  // PRIVATE METHODS
+    expect(question.text).to.not.be.undefined;
+    expect(question.orderedChoices).to.not.be.undefined;
+  });
 
-  // Refreshes the index map of open questions to refresh the session's question generation.
-  _refreshQuestions() {
-    this.openQuestions = {};
-    for (var i = 0; i < QUESTIONS.length; i++) {
-      this.openQuestions[i] = i;
+  it('getNewQuestionShouldNotRepeatQuestionsAndRefreshQuestionsWhenOut', () => {
+    var session = new FastestFingerSession();
+    var seenTexts = {};
+    var question;
+
+    for (var i = 0; i < FastestFingerSession.QUESTIONS.length; i++) {
+      question = session.getNewQuestion();
+      expect(seenTexts.hasOwnProperty(question.text)).to.be.false;
+      seenTexts[question.text] = true;
     }
-  }
-
-  // Returns a new random index of a question that hasn't been used yet.
-  _getNewOpenIdex() {
-    var openIndexindex = Math.trunc(Math.random() * Object.keys(this.openQuestions).length);
-    return Object.values(this.openQuestions)[openIndexindex];
-  }
-
-
-  // PUBLIC METHODS
-
-  // Returns a new FastestFingerQuestion for this session.
-  //
-  // Uses up the question and makes sure it never gets asked again until all questions are used up
-  // for this session.
-  getNewQuestion() {
-    var openIndex = this._getNewOpenIdex();
-    delete this.openQuestions[openIndex];
-    if (Object.keys(this.openQuestions).length < 1) {
-      this._refreshQuestions();
-    }
-    return new FastestFingerQuestion(QUESTIONS[openIndex], this.playerMap);
-  }
-}
-
-module.exports = FastestFingerSession;
-FastestFingerSession.QUESTIONS = QUESTIONS;
+    expect(Object.keys(session.openQuestions).length).to.equal(
+        FastestFingerSession.QUESTIONS.length);
+  });
+});

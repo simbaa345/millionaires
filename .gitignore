@@ -22,5 +22,5 @@ node_modules/
 # However, I have left testing files intact which exhibit the correct structure
 # expected by the question generators. Use that structure to make your own
 # question banks if you wish.
-#server/question/FastestFingerQuestions.json
-#server/question/HotSeatQuestions*\.json
+# server/question/FastestFingerQuestions.json
+# server/question/HotSeatQuestions*\.json

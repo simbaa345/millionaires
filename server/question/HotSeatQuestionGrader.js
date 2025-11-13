@@ -1,170 +1,284 @@
+const expect = require('chai').expect;
+const should = require('chai').should();
+
+const AskTheAudienceLifeline = require(process.cwd() + '/server/lifeline/AskTheAudienceLifeline.js');
+const Choices = require(process.cwd() + '/server/question/Choices.js');
+const FiftyFiftyLifeline = require(process.cwd() + '/server/lifeline/FiftyFiftyLifeline.js');
+const HotSeatQuestionGrader = require(process.cwd() + '/server/question/HotSeatQuestionGrader.js');
+const MockSocket = require(process.cwd() + '/server/socket/MockSocket.js');
+const PhoneAFriendLifeline = require(process.cwd() + '/server/lifeline/PhoneAFriendLifeline.js');
+const Player = require(process.cwd() + '/server/game/Player.js');
 const PlayerMap = require(process.cwd() + '/server/game/PlayerMap.js');
 
-// Payouts per question.
-const PAYOUTS = [
-  100,
-  200,
-  300,
-  500,
-  1000,
-  2000,
-  4000,
-  8000,
-  16000,
-  32000,
-  64000,
-  125000,
-  250000,
-  500000,
-  1000000
-];
+// Delta of time meant to simulate a long time choosing.
+const LONG_CHOICE_TIME = 20000;
 
-// Baseline payouts for audience members if they are correct.
-const AUDIENCE_BASELINE_PAYOUTS = [
-  50,
-  50,
-  50,
-  50,
-  50,
-  500,
-  500,
-  500,
-  500,
-  500,
-  16000,
-  16000,
-  16000,
-  16000,
-  16000
-]
+describe('HotSeatQuestionGraderTest', function () {
+  describe('grade', function () {
+    it('shouldNotDoAnythingForHotSeatPlayer', function () {
+      var playerMap = new PlayerMap();
+      var player = new Player(new MockSocket('socket'), 'player');
+      player.isHotSeatPlayer = true;
+      player.chooseHotSeat(Choices.A);
+      playerMap.putPlayer(player);
+      var grader =
+        new HotSeatQuestionGrader(playerMap)
+          .setCorrectChoice(Choices.A)
+          .setHotSeatPlayerChoice(player.hotSeatChoice)
+          .setQuestionIndex(0)  // $100
+          .setStartTime(player.hotSeatTime);
 
-// Grades and calculates audience payouts for hot seat questions.
-class HotSeatQuestionGrader {
+      grader.grade();
 
-  constructor(playerMap = new PlayerMap()) {
-    this.playerMap = playerMap;
-
-    this.correctChoice = undefined;
-    this.hotSeatPlayerChoice = undefined;
-    this.questionIndex = 0;
-    this.startTime = undefined;
-
-    this.askTheAudienceLifeline = undefined;
-    this.phoneAFriendLifeline = undefined;
-    this.fiftyFiftyLifeline = undefined;
-    this.walkingAway = false;
-  }
-
-
-  // PRIVATE METHODS
-
-  // Returns whether a lifeline has been used yet.
-  _lifelineUsed() {
-    return this.askTheAudienceLifeline !== undefined || this.phoneAFriendLifeline !== undefined
-      || this.fiftyFiftyLifeline !== undefined;
-  }
-
-  // Returns whether the given player persuaded the hot seat player to make a choice via Ask the
-  // Audience.
-  _playerAudiencePersuadedHotSeat(player) {
-    return this.askTheAudienceLifeline !== undefined
-      && player.hotSeatChoice == this.hotSeatPlayerChoice; 
-  }
-
-  // Returns whether the given player persuaded the hot seat player to make a choice via the Phone A
-  // Friend lifeline.
-  _playerPhonePersuadedHotSeat(player) {
-    return this.phoneAFriendLifeline !== undefined && player == this.phoneAFriendLifeline.friend
-      && player.hotSeatChoice == this.hotSeatPlayerChoice;
-  }
-
-
-  // PUBLIC METHODS
-
-  // Grades the question for contestants, paying them a scaled percentage of the money of the
-  // question worth.
-  grade() {
-    this.playerMap.doAll((player) => {
-      if (player.isContestant()) {
-        // First, we set the baseline amount, as audience members should be well behind the hot seat
-        // player as they risk their way closer to the next milestone.
-        var baselinePayout = AUDIENCE_BASELINE_PAYOUTS[this.questionIndex];
-        // We also set a scaled percentage, which will represent any modifiers on the current
-        // question payout. This comes into play for sabotage and helping the hot seat player on a
-        // lifeline.
-        var scaledPercentage = 0;
-        var phonePersuadedHotSeat = this._playerPhonePersuadedHotSeat(player);
-        var audiencePersuadedHotSeat = this._playerAudiencePersuadedHotSeat(player);
-        var scaledPayout = 0;
-
-        // Double audience payout on lifeline use.
-        if (this._lifelineUsed()) {
-          baselinePayout *= 2;
-        }
-
-        // Set modifiers for persuading on a lifeline.
-        scaledPercentage = phonePersuadedHotSeat ?
-          this.phoneAFriendLifeline.friendConfidence * 0.75
-          : scaledPercentage;
-        scaledPercentage = audiencePersuadedHotSeat ?
-          Math.max(0.5, scaledPercentage) : scaledPercentage;
-
-        // Apply incorrect punishments.
-        if (player.hotSeatChoice != this.correctChoice) {
-          baselinePayout = 0;
-          scaledPercentage *= -1;
-
-          if (!phonePersuadedHotSeat && !audiencePersuadedHotSeat) {
-            scaledPercentage *= 0;
-          }
-        }
-
-        scaledPayout = Math.floor(PAYOUTS[this.questionIndex] * scaledPercentage);
-        player.money += Math.abs(scaledPayout) > baselinePayout ? scaledPayout : baselinePayout;
-      }
+      player.money.should.equal(0);
     });
-  }
 
-  setAskTheAudienceLifeline(askTheAudienceLifeline) {
-    this.askTheAudienceLifeline = askTheAudienceLifeline;
-    return this;
-  }
+    it('shouldNotDoAnythingForShowHost', function () {
+      var playerMap = new PlayerMap();
+      var player = new Player(new MockSocket('socket'), 'player');
+      player.isShowHost = true;
+      player.chooseHotSeat(Choices.A);
+      playerMap.putPlayer(player);
+      var grader =
+        new HotSeatQuestionGrader(playerMap)
+          .setCorrectChoice(Choices.A)
+          .setHotSeatPlayerChoice(player.hotSeatChoice)
+          .setQuestionIndex(0)  // $100
+          .setStartTime(player.hotSeatTime);
 
-  setCorrectChoice(correctChoice) {
-    this.correctChoice = correctChoice;
-    return this;
-  }
+      grader.grade();
 
-  setFiftyFiftyLifeline(fiftyFiftyLifeline) {
-    this.fiftyFiftyLifeline = fiftyFiftyLifeline;
-    return this;
-  }
+      player.money.should.equal(0);
+    });
 
-  setHotSeatPlayerChoice(hotSeatPlayerChoice) {
-    this.hotSeatPlayerChoice = hotSeatPlayerChoice;
-    return this;
-  }
+    it('shouldGiveExpectedPayoutToVanillaCorrectContestant', function () {
+      var playerMap = new PlayerMap();
+      var player = new Player(new MockSocket('socket'), 'player');
+      player.chooseHotSeat(Choices.A);
+      playerMap.putPlayer(player);
+      var grader =
+        new HotSeatQuestionGrader(playerMap)
+          .setCorrectChoice(Choices.A)
+          .setHotSeatPlayerChoice(player.hotSeatChoice)
+          .setQuestionIndex(0)  // $100
+          .setStartTime(player.hotSeatTime);
 
-  setPhoneAFriendLifeline(phoneAFriendLifeline) {
-    this.phoneAFriendLifeline = phoneAFriendLifeline;
-    return this;
-  }
+      grader.grade();
 
-  setQuestionIndex(questionIndex) {
-    this.questionIndex = questionIndex;
-    return this;
-  }
+      player.money.should.equal(50);
+    });
 
-  setStartTime(startTime) {
-    this.startTime = startTime;
-    return this;
-  }
+    it('shouldGiveExpectedPayoutToVanillaIncorrectContestant', function () {
+      var playerMap = new PlayerMap();
+      var player = new Player(new MockSocket('socket'), 'player');
+      player.chooseHotSeat(Choices.B);
+      playerMap.putPlayer(player);
+      var grader =
+        new HotSeatQuestionGrader(playerMap)
+          .setCorrectChoice(Choices.A)
+          .setHotSeatPlayerChoice(player.hotSeatChoice)
+          .setQuestionIndex(0)  // $100
+          .setStartTime(player.hotSeatTime);
 
-  setWalkingAway(walkingAway) {
-    this.walkingAway = walkingAway;
-    return this;
-  }
-}
+      grader.grade();
 
-module.exports = HotSeatQuestionGrader;
-HotSeatQuestionGrader.PAYOUTS = PAYOUTS;
+      player.money.should.equal(0);
+    });
+
+    it('shouldGiveExpectedPayoutToCorrectContestantOnWalkingAway', function () {
+      var playerMap = new PlayerMap();
+      var player = new Player(new MockSocket('socket'), 'player');
+      player.chooseHotSeat(Choices.A);
+      playerMap.putPlayer(player);
+      var grader =
+        new HotSeatQuestionGrader(playerMap)
+          .setCorrectChoice(Choices.A)
+          .setHotSeatPlayerChoice(player.hotSeatChoice)
+          .setQuestionIndex(0)  // $100
+          .setStartTime(player.hotSeatTime - LONG_CHOICE_TIME)
+          .setWalkingAway(true);
+
+      grader.grade();
+
+      player.money.should.equal(50);
+    });
+
+    it('shouldGiveExpectedPayoutToIncorrectContestantOnWalkingAway', function () {
+      var playerMap = new PlayerMap();
+      var player = new Player(new MockSocket('socket'), 'player');
+      player.chooseHotSeat(Choices.B);
+      playerMap.putPlayer(player);
+      var grader =
+        new HotSeatQuestionGrader(playerMap)
+          .setCorrectChoice(Choices.A)
+          .setHotSeatPlayerChoice(player.hotSeatChoice)
+          .setQuestionIndex(0)  // $100
+          .setStartTime(player.hotSeatTime - LONG_CHOICE_TIME)
+          .setWalkingAway(true);
+
+      grader.grade();
+
+      player.money.should.equal(0);
+    });
+
+    it('shouldGiveExpectedPayoutToCorrectContestantOnFiftyFifty', function () {
+      var playerMap = new PlayerMap();
+      var player = new Player(new MockSocket('socket'), 'player');
+      var fiftyFifty = new FiftyFiftyLifeline(playerMap);
+      player.chooseHotSeat(Choices.A);
+      playerMap.putPlayer(player);
+      var grader =
+        new HotSeatQuestionGrader(playerMap)
+          .setCorrectChoice(Choices.A)
+          .setHotSeatPlayerChoice(player.hotSeatChoice)
+          .setQuestionIndex(4)  // $1000
+          .setStartTime(player.hotSeatTime - LONG_CHOICE_TIME)
+          .setFiftyFiftyLifeline(fiftyFifty);
+
+      grader.grade();
+
+      player.money.should.equal(100);
+    });
+
+    it('shouldGiveExpectedPayoutToIncorrectContestantOnFiftyFifty', function () {
+      var playerMap = new PlayerMap();
+      var player = new Player(new MockSocket('socket'), 'player');
+      var fiftyFifty = new FiftyFiftyLifeline(playerMap);
+      player.chooseHotSeat(Choices.B);
+      playerMap.putPlayer(player);
+      var grader =
+        new HotSeatQuestionGrader(playerMap)
+          .setCorrectChoice(Choices.A)
+          .setHotSeatPlayerChoice(player.hotSeatChoice)
+          .setQuestionIndex(0)  // $100
+          .setStartTime(player.hotSeatTime - LONG_CHOICE_TIME)
+          .setFiftyFiftyLifeline(fiftyFifty);
+
+      grader.grade();
+
+      player.money.should.equal(0);
+    });
+
+    it('shouldGiveExpectedPayoutToCorrectContestantWhoFullPhonePersuaded', function () {
+      var playerMap = new PlayerMap();
+      var player = new Player(new MockSocket('socket'), 'player');
+      var phoneAFriend = new PhoneAFriendLifeline(playerMap);
+      player.chooseHotSeat(Choices.A);
+      playerMap.putPlayer(player);
+      phoneAFriend.pickFriend('player');
+      phoneAFriend.maybeSetFriendConfidence(1);
+      var grader =
+        new HotSeatQuestionGrader(playerMap)
+          .setCorrectChoice(Choices.A)
+          .setHotSeatPlayerChoice(player.hotSeatChoice)
+          .setQuestionIndex(4)  // $1000
+          .setStartTime(player.hotSeatTime - LONG_CHOICE_TIME)
+          .setPhoneAFriendLifeline(phoneAFriend);
+
+      grader.grade();
+
+      player.money.should.equal(750);
+    });
+
+    it('shouldGiveExpectedPayoutToIncorrectContestantWhoFullPhonePersuaded', function () {
+      var playerMap = new PlayerMap();
+      var player = new Player(new MockSocket('socket'), 'player');
+      var phoneAFriend = new PhoneAFriendLifeline(playerMap);
+      player.chooseHotSeat(Choices.B);
+      playerMap.putPlayer(player);
+      phoneAFriend.pickFriend('player');
+      phoneAFriend.maybeSetFriendConfidence(1);
+      var grader =
+        new HotSeatQuestionGrader(playerMap)
+          .setCorrectChoice(Choices.A)
+          .setHotSeatPlayerChoice(player.hotSeatChoice)
+          .setQuestionIndex(4)  // $1000
+          .setStartTime(player.hotSeatTime - LONG_CHOICE_TIME)
+          .setPhoneAFriendLifeline(phoneAFriend);
+
+      grader.grade();
+
+      player.money.should.equal(-750);
+    });
+
+    it('shouldGiveExpectedPayoutToCorrectContestantWhoZeroPhonePersuaded', function () {
+      var playerMap = new PlayerMap();
+      var player = new Player(new MockSocket('socket'), 'player');
+      var phoneAFriend = new PhoneAFriendLifeline(playerMap);
+      player.chooseHotSeat(Choices.A);
+      playerMap.putPlayer(player);
+      phoneAFriend.pickFriend('player');
+      phoneAFriend.maybeSetFriendConfidence(0);
+      var grader =
+        new HotSeatQuestionGrader(playerMap)
+          .setCorrectChoice(Choices.A)
+          .setHotSeatPlayerChoice(player.hotSeatChoice)
+          .setQuestionIndex(4)  // $1000
+          .setStartTime(player.hotSeatTime - LONG_CHOICE_TIME)
+          .setPhoneAFriendLifeline(phoneAFriend);
+
+      grader.grade();
+
+      player.money.should.equal(100);
+    });
+
+    it('shouldGiveExpectedPayoutToIncorrectContestantWhoZeroPhonePersuaded', function () {
+      var playerMap = new PlayerMap();
+      var player = new Player(new MockSocket('socket'), 'player');
+      var phoneAFriend = new PhoneAFriendLifeline(playerMap);
+      player.chooseHotSeat(Choices.B);
+      playerMap.putPlayer(player);
+      phoneAFriend.pickFriend('player');
+      phoneAFriend.maybeSetFriendConfidence(0);
+      var grader =
+        new HotSeatQuestionGrader(playerMap)
+          .setCorrectChoice(Choices.A)
+          .setHotSeatPlayerChoice(player.hotSeatChoice)
+          .setQuestionIndex(4)  // $1000
+          .setStartTime(player.hotSeatTime - LONG_CHOICE_TIME)
+          .setPhoneAFriendLifeline(phoneAFriend);
+
+      grader.grade();
+
+      player.money.should.equal(0);
+    });
+
+    it('shouldGiveExpectedPayoutToCorrectContestantWhoAudiencePersuaded', function () {
+      var playerMap = new PlayerMap();
+      var player = new Player(new MockSocket('socket'), 'player');
+      var askTheAudience = new AskTheAudienceLifeline(playerMap);
+      player.chooseHotSeat(Choices.A);
+      playerMap.putPlayer(player);
+      var grader =
+        new HotSeatQuestionGrader(playerMap)
+          .setCorrectChoice(Choices.A)
+          .setHotSeatPlayerChoice(player.hotSeatChoice)
+          .setQuestionIndex(4)  // $1000
+          .setStartTime(player.hotSeatTime - LONG_CHOICE_TIME)
+          .setAskTheAudienceLifeline(askTheAudience);
+
+      grader.grade();
+
+      player.money.should.equal(500);
+    });
+
+    it('shouldGiveExpectedPayoutToIncorrectContestantWhoAudiencePersuaded', function () {
+      var playerMap = new PlayerMap();
+      var player = new Player(new MockSocket('socket'), 'player');
+      var askTheAudience = new AskTheAudienceLifeline(playerMap);
+      player.chooseHotSeat(Choices.B);
+      playerMap.putPlayer(player);
+      var grader =
+        new HotSeatQuestionGrader(playerMap)
+          .setCorrectChoice(Choices.A)
+          .setHotSeatPlayerChoice(player.hotSeatChoice)
+          .setQuestionIndex(4)  // $1000
+          .setStartTime(player.hotSeatTime - LONG_CHOICE_TIME)
+          .setAskTheAudienceLifeline(askTheAudience);
+
+      grader.grade();
+
+      player.money.should.equal(-500);
+    });
+  });
+});
